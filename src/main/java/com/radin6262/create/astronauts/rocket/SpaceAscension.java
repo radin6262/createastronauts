@@ -21,43 +21,53 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /**
- * Moves a player (and the contraption they ride) into deep space when they fly
- * high enough. In deep space they steer to a planet model to land on it.
- * The spot where the flight started on Earth is kept, so the Moon landing and
- * the flight home use the same X and Z.
+ * Handles ascent into deep space, planetary arrival, and returning to the takeoff location.
+ * When a nearby Sable rig exists, the rig and player are moved together. If a rig exists but
+ * its warp fails, the player is deliberately not teleported away from it.
  */
 @EventBusSubscriber(modid = CreateAstronauts.MODID)
 public final class SpaceAscension {
-    /** How high above the target spot a rig comes in. It then falls down. */
+
+    /** Height above the terrain used as the initial planetary arrival height. */
     public static final int RETURN_HEIGHT = 80;
 
-    /** The height a rig comes back to the takeoff spot at. */
+    /** Height at which a return trip arrives above the original takeoff position. */
     public static final double RETURN_Y = 800.0D;
 
-    /** How long the sky check waits after a warp, in ticks. It stops the warp loop. */
+    /** Prevents immediate re-ascending after arriving in a non-space dimension. */
     public static final int ASCEND_LOCK_TICKS = 400;
+
+    /** Delay before retrying a failed rig transfer, preventing one failed warp per tick. */
+    private static final int TRANSFER_RETRY_TICKS = 20;
 
     private static final String TAG_X = "createastronauts:takeoff_x";
     private static final String TAG_Y = "createastronauts:takeoff_y";
     private static final String TAG_Z = "createastronauts:takeoff_z";
     private static final String TAG_LOCK = "createastronauts:ascend_lock";
+    private static final String TAG_TRANSFER_RETRY = "createastronauts:transfer_retry";
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        ServerLevel level = (ServerLevel) player.level();
+
+        ServerLevel level = player.serverLevel();
 
         if (level.dimension().equals(DeepSpace.DEEP_SPACE)) {
             checkArrival(player, level);
             return;
         }
+
         if (player.getY() < Config.ASCENSION_Y.get()) {
             return;
         }
-        // A rig that just came back comes in high and falls. Do not send it up again.
-        if (player.getPersistentData().getLong(TAG_LOCK) > level.getGameTime()) {
+
+        CompoundTag data = player.getPersistentData();
+        if (data.getLong(TAG_LOCK) > level.getGameTime()) {
+            return;
+        }
+        if (isTransferRetryActive(player, level)) {
             return;
         }
 
@@ -65,48 +75,70 @@ public final class SpaceAscension {
         if (deep == null) {
             return;
         }
-        // Keep the Earth spot as the start of the flight. Only the Earth sets it.
+
+        // Save the original Overworld location once; later ascents must not overwrite it.
         if (level.dimension().equals(Level.OVERWORLD)) {
             rememberTakeoff(player, level);
         }
+
         BlockPos entry = deepSpaceArrival(level, player);
-        moveWithRig(player, deep, entry.getX() + 0.5D, entry.getY() + 1.0D, entry.getZ() + 0.5D);
-        player.displayClientMessage(Component.translatable("createastronauts.space.ascended"), false);
+        boolean transferred = moveWithRig(
+                player,
+                deep,
+                entry.getX() + 0.5D,
+                entry.getY() + 1.0D,
+                entry.getZ() + 0.5D
+        );
+
+        if (transferred) {
+            player.displayClientMessage(Component.translatable("createastronauts.space.ascended"), false);
+        }
     }
 
-    /** The spot in deep space near the planet the rig left. */
+    /** Selects the deep-space entry point associated with the world the player left. */
     private static BlockPos deepSpaceArrival(ServerLevel level, ServerPlayer player) {
         if (level.dimension().equals(SpaceLevel.MOON)) {
             return DeepSpace.arrivalPoint(Planet.MOON);
         }
+
         if (level.dimension().equals(SpaceLevel.SPACE)) {
             Planet source = Planet.byId(Planet.sourceIdAt(level, player.blockPosition()));
             if (source != null) {
                 return DeepSpace.arrivalPoint(source);
             }
         }
+
         return DeepSpace.ENTRY;
     }
 
     private static void checkArrival(ServerPlayer player, ServerLevel level) {
+        if (isTransferRetryActive(player, level)) {
+            return;
+        }
+
         if (player.position().distanceTo(centerOf(DeepSpace.earthCenter()))
                 <= DeepSpace.EARTH_RADIUS + DeepSpace.LANDING_GAP) {
             returnHome(player);
             return;
         }
+
         for (Planet planet : Planet.values()) {
             BlockPos center = DeepSpace.planetCenter(planet);
             if (player.position().distanceTo(centerOf(center))
                     > DeepSpace.planetRadius(planet) + DeepSpace.LANDING_GAP) {
                 continue;
             }
-            if (planet == Planet.MOON) {
-                landOnMoon(player);
-            } else {
-                landOnPlanetPad(player, planet);
+
+            boolean landed = planet == Planet.MOON
+                    ? landOnMoon(player)
+                    : landOnPlanetPad(player, planet);
+
+            if (landed) {
+                player.displayClientMessage(
+                        Component.translatable("createastronauts.space.planet_arrived", planet.displayName()),
+                        false
+                );
             }
-            player.displayClientMessage(Component.translatable("createastronauts.space.planet_arrived",
-                    planet.displayName()), false);
             return;
         }
     }
@@ -115,12 +147,13 @@ public final class SpaceAscension {
         return new Vec3(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D);
     }
 
-    /** Lands on the Moon at the same X and Z as the takeoff spot on Earth. */
-    private static void landOnMoon(ServerPlayer player) {
+    /** Lands on the Moon at the takeoff X/Z, or at the Moon spawn if no takeoff was saved. */
+    private static boolean landOnMoon(ServerPlayer player) {
         ServerLevel moon = player.server.getLevel(SpaceLevel.MOON);
         if (moon == null) {
-            return;
+            return false;
         }
+
         Spot spot = takeoff(player);
         double x;
         double z;
@@ -132,25 +165,33 @@ public final class SpaceAscension {
             x = spot.x();
             z = spot.z();
         }
-        lockSky(player);
-        moveWithRig(player, moon, x, arrivalY(moon, x, z), z);
+
+        return moveWithRig(player, moon, x, arrivalY(moon, x, z), z);
     }
 
-    /** The other planets still use their landing pad in the space dimension. */
-    private static void landOnPlanetPad(ServerPlayer player, Planet planet) {
+    /** Other planets use their landing pads in the space dimension. */
+    private static boolean landOnPlanetPad(ServerPlayer player, Planet planet) {
         ServerLevel space = player.server.getLevel(SpaceLevel.SPACE);
         if (space == null) {
-            return;
+            return false;
         }
+
         BlockPos pad = SpaceLevel.landingPadFor(planet);
         buildPad(space, pad);
-        moveWithRig(player, space, pad.getX() + 0.5D, pad.getY() + 1.0D, pad.getZ() + 0.5D);
+        return moveWithRig(
+                player,
+                space,
+                pad.getX() + 0.5D,
+                pad.getY() + 1.0D,
+                pad.getZ() + 0.5D
+        );
     }
 
-    /** Brings the player and the rig back to the Earth takeoff spot. */
+    /** Returns the player (and a nearby Sable rig, when present) to the original takeoff spot. */
     public static void returnHome(ServerPlayer player) {
         ServerLevel overworld = player.server.overworld();
         Spot spot = takeoff(player);
+
         double x;
         double z;
         if (spot == null) {
@@ -161,51 +202,137 @@ public final class SpaceAscension {
             x = spot.x();
             z = spot.z();
         }
-        // Always come back high above the takeoff spot.
-        double y = RETURN_Y;
-        lockSky(player);
 
-        if (ModList.get().isLoaded("sable")) {
-            if (SableTransfer.warpRig(player, overworld, x, y, z)) {
-                player.displayClientMessage(Component.translatable("createastronauts.space.returned"), false);
-                return;
-            }
-            if (SableTransfer.hasRig(player)) {
-                // The contraption stays behind, so tell the player.
-                player.displayClientMessage(Component.translatable("createastronauts.space.warp_failed"), false);
-            }
+        // The rig's new origin is placed high above the takeoff spot so it can descend safely.
+        if (moveWithRig(player, overworld, x, RETURN_Y, z)) {
+            player.displayClientMessage(Component.translatable("createastronauts.space.returned"), false);
         }
-        teleport(player, overworld, x, y, z);
-        player.displayClientMessage(Component.translatable("createastronauts.space.returned"), false);
     }
 
-    /**
-     * Saves the Earth spot where the flight started. Only the first flight sets it,
-     * so a later pass above the line never moves the spot up into the sky.
-     */
+    /** Saves the original Overworld takeoff position once per player. */
     private static void rememberTakeoff(ServerPlayer player, ServerLevel level) {
         CompoundTag tag = player.getPersistentData();
         if (tag.contains(TAG_X)) {
             return;
         }
-        int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                Mth.floor(player.getX()), Mth.floor(player.getZ()));
+
+        int ground = level.getHeight(
+                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                Mth.floor(player.getX()),
+                Mth.floor(player.getZ())
+        );
+
         tag.putDouble(TAG_X, player.getX());
         tag.putDouble(TAG_Y, ground);
         tag.putDouble(TAG_Z, player.getZ());
     }
 
-    /** How high a rig comes in above the ground of a level. Always below the sky line. */
+    /** Computes a safe arrival height above the terrain and below the configured sky threshold. */
     private static double arrivalY(ServerLevel level, double x, double z) {
-        int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z));
-        double y = ground + RETURN_HEIGHT;
-        double highest = Config.ASCENSION_Y.get() - 40;
-        return Math.max(ground + 2, Math.min(y, highest));
+        int ground = level.getHeight(
+                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                Mth.floor(x),
+                Mth.floor(z)
+        );
+        double requestedY = ground + RETURN_HEIGHT;
+        double highestAllowed = Config.ASCENSION_Y.get() - 40.0D;
+        return Math.max(ground + 2.0D, Math.min(requestedY, highestAllowed));
     }
 
-    /** Stops the sky check for a short time, so a rig that comes back can land. */
-    private static void lockSky(ServerPlayer player) {
-        player.getPersistentData().putLong(TAG_LOCK, player.level().getGameTime() + ASCEND_LOCK_TICKS);
+    /**
+     * Moves the player and, when one is actually nearby, the Sable rig they are using.
+     *
+     * Important: a failed rig warp is not followed by a player-only teleport. If no rig is
+     * nearby, ordinary player travel is used as before.
+     */
+    public static boolean moveWithRig(ServerPlayer player, ServerLevel target, double x, double y, double z) {
+        if (player == null || target == null) {
+            return false;
+        }
+
+        Entity vehicleBeforeWarp = player.getVehicle();
+
+        if (vehicleBeforeWarp != null) {
+            CreateAstronauts.LOGGER.info(
+                    "SABLE VEHICLE BEFORE: UUID={}, Type={}, Class={}, EntityID={}, Dimension={}",
+                    vehicleBeforeWarp.getUUID(),
+                    vehicleBeforeWarp.getType(),
+                    vehicleBeforeWarp.getClass().getName(),
+                    vehicleBeforeWarp.getId(),
+                    vehicleBeforeWarp.level().dimension().location()
+            );
+        }
+
+        if (ModList.get().isLoaded("sable") && SableTransfer.hasRig(player)) {
+
+            if (!SableTransfer.warpRig(player, target, x, y, z)) {
+                scheduleTransferRetry(player);
+                player.displayClientMessage(
+                        Component.translatable("createastronauts.space.warp_failed"),
+                        false
+                );
+                return false;
+            }
+        } else {
+            // No nearby Sable rig exists: moving the player alone is intentional.
+            teleport(player, target, x, y, z);
+        }
+
+        clearTransferRetry(player);
+
+        // Apply the lock using the destination world's game time, not the source world's time.
+        // It prevents an arrival at a high Y from immediately triggering another ascent.
+        if (!target.dimension().equals(DeepSpace.DEEP_SPACE)) {
+            lockSky(player, target);
+        }
+
+        return true;
+    }
+
+    /** Ordinary dimension travel for the no-nearby-rig case. */
+    private static void teleport(ServerPlayer player, ServerLevel target, double x, double y, double z) {
+        Entity vehicle = player.getVehicle();
+        player.stopRiding();
+        player.teleportTo(target, x, y, z, player.getYRot(), player.getXRot());
+
+        if (vehicle != null) {
+            DimensionTransition transition = new DimensionTransition(
+                    target,
+                    new Vec3(x, y, z),
+                    Vec3.ZERO,
+                    player.getYRot(),
+                    player.getXRot(),
+                    DimensionTransition.DO_NOTHING
+            );
+            Entity movedVehicle = vehicle.changeDimension(transition);
+            if (movedVehicle != null) {
+                movedVehicle.moveTo(x, y, z, player.getYRot(), player.getXRot());
+                player.startRiding(movedVehicle, true);
+            }
+        }
+    }
+
+    private static void lockSky(ServerPlayer player, ServerLevel destination) {
+        player.getPersistentData().putLong(
+                TAG_LOCK,
+                destination.getGameTime() + ASCEND_LOCK_TICKS
+        );
+    }
+
+    private static boolean isTransferRetryActive(ServerPlayer player, ServerLevel level) {
+        return player.getPersistentData().getLong(TAG_TRANSFER_RETRY) > level.getGameTime();
+    }
+
+    private static void scheduleTransferRetry(ServerPlayer player) {
+        ServerLevel currentLevel = player.serverLevel();
+        player.getPersistentData().putLong(
+                TAG_TRANSFER_RETRY,
+                currentLevel.getGameTime() + TRANSFER_RETRY_TICKS
+        );
+    }
+
+    private static void clearTransferRetry(ServerPlayer player) {
+        player.getPersistentData().remove(TAG_TRANSFER_RETRY);
     }
 
     private static Spot takeoff(ServerPlayer player) {
@@ -213,46 +340,21 @@ public final class SpaceAscension {
         if (!tag.contains(TAG_X)) {
             return null;
         }
-        return new Spot(tag.getDouble(TAG_X), tag.getDouble(TAG_Y), tag.getDouble(TAG_Z));
+        return new Spot(
+                tag.getDouble(TAG_X),
+                tag.getDouble(TAG_Y),
+                tag.getDouble(TAG_Z)
+        );
     }
 
-    /** A small stone platform so the player does not fall into the void. */
+    /** Builds a small stone platform at a planetary landing pad. */
     private static void buildPad(ServerLevel level, BlockPos pad) {
         for (int dx = -3; dx <= 3; dx++) {
             for (int dz = -3; dz <= 3; dz++) {
-                level.setBlockAndUpdate(pad.offset(dx, -1, dz), Blocks.STONE.defaultBlockState());
-            }
-        }
-    }
-
-    /**
-     * Moves the player and the Sable contraption to a spot in another dimension.
-     * When Sable is absent, or the player is not on a contraption, only the player moves.
-     */
-    public static void moveWithRig(ServerPlayer player, ServerLevel target, double x, double y, double z) {
-        if (ModList.get().isLoaded("sable")) {
-            if (SableTransfer.warpRig(player, target, x, y, z)) {
-                return;
-            }
-            if (SableTransfer.hasRig(player)) {
-                player.displayClientMessage(Component.translatable("createastronauts.space.warp_failed"), false);
-            }
-        }
-        teleport(player, target, x, y, z);
-    }
-
-    private static void teleport(ServerPlayer player, ServerLevel target, double x, double y, double z) {
-        Entity vehicle = player.getVehicle();
-        player.stopRiding();
-        player.teleportTo(target, x, y, z, player.getYRot(), player.getXRot());
-        if (vehicle != null) {
-            // Move the contraption with the player when the game can do it.
-            DimensionTransition move = new DimensionTransition(target, new Vec3(x, y, z), Vec3.ZERO,
-                    player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING);
-            Entity moved = vehicle.changeDimension(move);
-            if (moved != null) {
-                moved.moveTo(x, y, z, player.getYRot(), player.getXRot());
-                player.startRiding(moved, true);
+                level.setBlockAndUpdate(
+                        pad.offset(dx, -1, dz),
+                        Blocks.STONE.defaultBlockState()
+                );
             }
         }
     }
