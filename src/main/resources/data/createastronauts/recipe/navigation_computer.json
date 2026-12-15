@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "SSS",
+    "AGA",
+    "IRI"
+  ],
+  "key": {
+    "S": { "tag": "createastronauts:sturdy_sheets" },
+    "A": { "item": "minecraft:amethyst_shard" },
+    "G": { "item": "minecraft:glass" },
+    "I": { "item": "minecraft:iron_ingot" },
+    "R": { "item": "minecraft:redstone" }
+  },
+  "result": { "id": "createastronauts:navigation_computer", "count": 1 }
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "createastronauts:block/silicon_oven"
+    },
+    "facing=east": {
+      "model": "createastronauts:block/silicon_oven",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "createastronauts:block/silicon_oven",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "createastronauts:block/silicon_oven",
+      "y": 270
+    }
+  }
+}

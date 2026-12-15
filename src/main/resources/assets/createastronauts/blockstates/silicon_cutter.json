@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "createastronauts:block/silicon_cutter"
+    },
+    "facing=east": {
+      "model": "createastronauts:block/silicon_cutter",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "createastronauts:block/silicon_cutter",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "createastronauts:block/silicon_cutter",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "textures": {
+    "particle": "#base",
+    "base": "createastronauts:block/silicon_purifier",
+    "top": "createastronauts:block/machine_top",
+    "plate": "createastronauts:block/machine_panel",
+    "front": "createastronauts:block/machine_grill"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "down": {
+          "texture": "#base",
+          "cullface": "down"
+        },
+        "up": {
+          "texture": "#top",
+          "cullface": "up"
+        },
+        "north": {
+          "texture": "#base",
+          "cullface": "north"
+        },
+        "south": {
+          "texture": "#base",
+          "cullface": "south"
+        },
+        "east": {
+          "texture": "#base",
+          "cullface": "east"
+        },
+        "west": {
+          "texture": "#base",
+          "cullface": "west"
+        }
+      }
+    },
+    {
+      "from": [
+        2,
+        2,
+        -0.5
+      ],
+      "to": [
+        14,
+        14,
+        0.8
+      ],
+      "faces": {
+        "north": {
+          "texture": "#plate"
+        },
+        "up": {
+          "texture": "#plate"
+        },
+        "down": {
+          "texture": "#plate"
+        },
+        "east": {
+          "texture": "#plate"
+        },
+        "west": {
+          "texture": "#plate"
+        }
+      }
+    },
+    {
+      "from": [
+        4,
+        4,
+        -1.3
+      ],
+      "to": [
+        12,
+        12,
+        -0.6
+      ],
+      "faces": {
+        "north": {
+          "texture": "#front"
+        }
+      }
+    },
+    {
+      "from": [
+        -0.5,
+        3,
+        3
+      ],
+      "to": [
+        0,
+        13,
+        13
+      ],
+      "faces": {
+        "west": {
+          "texture": "#plate"
+        }
+      }
+    },
+    {
+      "from": [
+        16,
+        3,
+        3
+      ],
+      "to": [
+        16.5,
+        13,
+        13
+      ],
+      "faces": {
+        "east": {
+          "texture": "#plate"
+        }
+      }
+    },
+    {
+      "from": [
+        5,
+        16,
+        5
+      ],
+      "to": [
+        11,
+        17.2,
+        11
+      ],
+      "faces": {
+        "up": {
+          "texture": "#plate"
+        },
+        "north": {
+          "texture": "#plate"
+        },
+        "south": {
+          "texture": "#plate"
+        },
+        "east": {
+          "texture": "#plate"
+        },
+        "west": {
+          "texture": "#plate"
+        }
+      }
+    }
+  ]
+}

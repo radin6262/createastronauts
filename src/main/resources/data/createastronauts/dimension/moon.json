@@ -1,0 +1,16 @@
+{
+  "type": "createastronauts:moon",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:the_end",
+      "lakes": false,
+      "features": false,
+      "layers": [
+        { "block": "minecraft:bedrock", "height": 1 },
+        { "block": "minecraft:end_stone", "height": 39 }
+      ],
+      "structure_overrides": []
+    }
+  }
+}

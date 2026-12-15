@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "WSW",
+    "SIS",
+    "WSW"
+  ],
+  "key": {
+    "W": { "item": "minecraft:white_wool" },
+    "S": { "tag": "createastronauts:sturdy_sheets" },
+    "I": { "item": "minecraft:iron_ingot" }
+  },
+  "result": { "id": "createastronauts:space_suit", "count": 1 }
+}

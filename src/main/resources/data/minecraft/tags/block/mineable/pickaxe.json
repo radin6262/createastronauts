@@ -1,0 +1,13 @@
+{
+  "replace": false,
+  "values": [
+    "createastronauts:sable_thruster",
+    "createastronauts:rcs_thruster",
+    "createastronauts:creative_sable_thruster",
+    "createastronauts:creative_rcs_thruster",
+    "createastronauts:navigation_computer",
+    "createastronauts:silicon_oven",
+    "createastronauts:silicon_purifier",
+    "createastronauts:silicon_cutter"
+  ]
+}

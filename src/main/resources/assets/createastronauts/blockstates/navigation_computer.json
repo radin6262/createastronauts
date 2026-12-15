@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "createastronauts:block/navigation_computer"
+    },
+    "facing=east": {
+      "model": "createastronauts:block/navigation_computer",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "createastronauts:block/navigation_computer",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "createastronauts:block/navigation_computer",
+      "y": 270
+    }
+  }
+}
