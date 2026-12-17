@@ -53,6 +53,16 @@ public class DeepSpaceEffects extends DimensionSpecialEffects {
     private static final float ORBIT_BLUE = 0.95F;
     private static final float ORBIT_ALPHA = 0.28F;
 
+    /** The outward normal of each cube face. */
+    private static final float[][] FACE_NORMALS = {
+            { 1.0F, 0.0F, 0.0F }, { -1.0F, 0.0F, 0.0F },
+            { 0.0F, 1.0F, 0.0F }, { 0.0F, -1.0F, 0.0F },
+            { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, -1.0F }
+    };
+
+    /** The brightness of each cube face, so the cube shape is clear. */
+    private static final float[] FACE_SHADE = { 0.8F, 0.8F, 1.0F, 0.55F, 0.7F, 0.7F };
+
     public DeepSpaceEffects() {
         super(Float.NaN, false, SkyType.END, true, false);
     }
@@ -183,7 +193,7 @@ public class DeepSpaceEffects extends DimensionSpecialEffects {
         BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
-    /** Draws the Sun and each planet as a round image at its true direction and size. */
+    /** Draws the Sun and each planet as a cube at its true direction and size. */
     private static void drawPlanets(Camera camera, Matrix4f modelViewMatrix) {
         Vec3 eye = camera.getPosition();
         List<SkyBody> bodies = new ArrayList<>();
@@ -194,7 +204,6 @@ public class DeepSpaceEffects extends DimensionSpecialEffects {
                     DeepSpace.planetRadius(planet)));
         }
         bodies.sort(Comparator.comparingDouble((SkyBody body) -> distanceTo(eye, body.center())).reversed());
-        Tesselator tesselator = Tesselator.getInstance();
         for (SkyBody body : bodies) {
             BlockPos center = body.center();
             double dx = center.getX() + 0.5D - eye.x;
@@ -206,35 +215,91 @@ public class DeepSpaceEffects extends DimensionSpecialEffects {
             }
             Vector3f direction = new Vector3f((float) (dx / distance), (float) (dy / distance),
                     (float) (dz / distance));
-            Vector3f right = new Vector3f(direction).cross(new Vector3f(0.0F, 1.0F, 0.0F));
-            if (right.lengthSquared() < 1.0E-6F) {
-                right.set(1.0F, 0.0F, 0.0F);
-            }
-            right.normalize();
-            Vector3f up = new Vector3f(right).cross(direction).normalize();
-            float size = (float) (SKY_DISTANCE * body.radius() / distance);
+            float half = (float) (SKY_DISTANCE * body.radius() / distance);
             Vector3f middle = new Vector3f(direction).mul(SKY_DISTANCE);
-
-            RenderSystem.setShader(GameRenderer::getPositionTexShader);
-            RenderSystem.setShaderTexture(0, body.texture());
-            BufferBuilder buffer = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-            corner(buffer, modelViewMatrix, middle, right, up, size, -1.0F, -1.0F, 0.0F, 0.0F);
-            corner(buffer, modelViewMatrix, middle, right, up, size, 1.0F, -1.0F, 1.0F, 0.0F);
-            corner(buffer, modelViewMatrix, middle, right, up, size, 1.0F, 1.0F, 1.0F, 1.0F);
-            corner(buffer, modelViewMatrix, middle, right, up, size, -1.0F, 1.0F, 0.0F, 1.0F);
-            BufferUploader.drawWithShader(buffer.buildOrThrow());
+            drawCube(modelViewMatrix, middle, half, direction, body.texture());
         }
     }
 
     private record SkyBody(BlockPos center, ResourceLocation texture, double radius) {
     }
 
-    private static void corner(BufferBuilder buffer, Matrix4f matrix, Vector3f middle, Vector3f right,
-            Vector3f up, float size, float side, float lift, float u, float v) {
-        float x = middle.x + (right.x * side * size) + (up.x * lift * size);
-        float y = middle.y + (right.y * side * size) + (up.y * lift * size);
-        float z = middle.z + (right.z * side * size) + (up.z * lift * size);
-        buffer.addVertex(matrix, x, y, z).setUv(u, v);
+    /** Draws a cube with the planet texture on each face, far faces first. */
+    private static void drawCube(Matrix4f modelViewMatrix, Vector3f center, float half,
+            Vector3f direction, ResourceLocation texture) {
+        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        RenderSystem.setShaderTexture(0, texture);
+        int[] visible = new int[6];
+        int count = 0;
+        for (int face = 0; face < 6; face++) {
+            // Only faces that point toward the camera can be seen.
+            if (faceDepth(face, direction) < 0.0F) {
+                visible[count++] = face;
+            }
+        }
+        // Sort from the farthest face to the nearest face.
+        for (int a = 0; a < count; a++) {
+            for (int b = a + 1; b < count; b++) {
+                if (faceDepth(visible[a], direction) < faceDepth(visible[b], direction)) {
+                    int swap = visible[a];
+                    visible[a] = visible[b];
+                    visible[b] = swap;
+                }
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            int face = visible[i];
+            float shade = FACE_SHADE[face];
+            RenderSystem.setShaderColor(shade, shade, shade, 1.0F);
+            drawCubeFace(modelViewMatrix, center, half, face);
+        }
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    private static float faceDepth(int face, Vector3f direction) {
+        float[] normal = FACE_NORMALS[face];
+        return (normal[0] * direction.x) + (normal[1] * direction.y) + (normal[2] * direction.z);
+    }
+
+    /** Draws one face of a cube as a textured square. */
+    private static void drawCubeFace(Matrix4f matrix, Vector3f center, float half, int face) {
+        float[] normal = FACE_NORMALS[face];
+        float cx = center.x + (normal[0] * half);
+        float cy = center.y + (normal[1] * half);
+        float cz = center.z + (normal[2] * half);
+        // Two axes along the face plane.
+        float[] axisU;
+        float[] axisV;
+        if (Math.abs(normal[0]) > 0.5F) {
+            axisU = new float[] { 0.0F, 0.0F, 1.0F };
+            axisV = new float[] { 0.0F, 1.0F, 0.0F };
+        } else if (Math.abs(normal[1]) > 0.5F) {
+            axisU = new float[] { 1.0F, 0.0F, 0.0F };
+            axisV = new float[] { 0.0F, 0.0F, 1.0F };
+        } else {
+            axisU = new float[] { 1.0F, 0.0F, 0.0F };
+            axisV = new float[] { 0.0F, 1.0F, 0.0F };
+        }
+        float[] xs = new float[4];
+        float[] ys = new float[4];
+        float[] zs = new float[4];
+        float[] us = { 0.0F, 1.0F, 1.0F, 0.0F };
+        float[] vs = { 1.0F, 1.0F, 0.0F, 0.0F };
+        float[] sideU = { -1.0F, 1.0F, 1.0F, -1.0F };
+        float[] sideV = { -1.0F, -1.0F, 1.0F, 1.0F };
+        for (int i = 0; i < 4; i++) {
+            float u = sideU[i] * half;
+            float v = sideV[i] * half;
+            xs[i] = cx + (axisU[0] * u) + (axisV[0] * v);
+            ys[i] = cy + (axisU[1] * u) + (axisV[1] * v);
+            zs[i] = cz + (axisU[2] * u) + (axisV[2] * v);
+        }
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,
+                DefaultVertexFormat.POSITION_TEX);
+        for (int i = 0; i < 4; i++) {
+            buffer.addVertex(matrix, xs[i], ys[i], zs[i]).setUv(us[i], vs[i]);
+        }
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
     private static double distanceTo(Vec3 eye, BlockPos center) {

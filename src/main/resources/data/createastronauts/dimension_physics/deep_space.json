@@ -1,0 +1,5 @@
+{
+  "dimension": "createastronauts:deep_space",
+  "priority": 100,
+  "base_gravity": [0.0, 0.0, 0.0]
+}

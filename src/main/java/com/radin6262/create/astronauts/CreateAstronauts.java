@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.entity.Entity;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
@@ -33,20 +34,17 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-// The value here should match an entry in the META-INF/neoforge.mods.toml file
+// The value here should match an entry in the META-INF/neoforge.mods.toml file.
 @Mod(CreateAstronauts.MODID)
 public class CreateAstronauts {
-    // Define mod id in a common place for everything to reference
     public static final String MODID = "createastronauts";
-    // Directly reference a slf4j logger
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
-    // The tab that holds every rocket part of this mod
-    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN_TAB = CREATIVE_MODE_TABS.register("main",
-            () -> CreativeModeTab.builder()
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN_TAB =
+            CREATIVE_MODE_TABS.register("main", () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.createastronauts"))
                     .icon(() -> ModItems.SABLE_THRUSTER.get().getDefaultInstance())
                     .displayItems((parameters, output) -> {
@@ -75,7 +73,7 @@ public class CreateAstronauts {
         ModDataComponents.DATA_COMPONENTS.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);
 
-        // Keeps players out of the void when they walk off the landing pad in space
+        // Keeps players out of the void when they walk off a landing pad in space.
         NeoForge.EVENT_BUS.register(this);
         modEventBus.addListener(this::registerCapabilities);
 
@@ -84,7 +82,8 @@ public class CreateAstronauts {
 
     /** Lets pipes and buckets fill the thrusters. */
     private void registerCapabilities(RegisterCapabilitiesEvent event) {
-        event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, ModBlockEntities.SABLE_THRUSTER.get(),
+        event.registerBlockEntity(Capabilities.FluidHandler.BLOCK,
+                ModBlockEntities.SABLE_THRUSTER.get(),
                 (blockEntity, side) -> blockEntity);
     }
 
@@ -97,22 +96,25 @@ public class CreateAstronauts {
         if (!level.dimension().equals(com.radin6262.create.astronauts.rocket.DeepSpace.DEEP_SPACE)) {
             return;
         }
-        java.util.List<net.minecraft.world.entity.Entity> old = new java.util.ArrayList<>();
-        for (net.minecraft.world.entity.Entity entity : level.getAllEntities()) {
+
+        java.util.List<Entity> old = new java.util.ArrayList<>();
+        for (Entity entity : level.getAllEntities()) {
             if (entity.getTags().contains("createastronauts_planet")) {
                 old.add(entity);
             }
         }
-        for (net.minecraft.world.entity.Entity entity : old) {
+        for (Entity entity : old) {
             entity.discard();
         }
+
         // Remove the old stone platform of the entry point.
         BlockPos entry = com.radin6262.create.astronauts.rocket.DeepSpace.ENTRY;
         for (int dx = -3; dx <= 3; dx++) {
             for (int dz = -3; dz <= 3; dz++) {
                 BlockPos below = entry.offset(dx, -1, dz);
                 if (level.getBlockState(below).is(net.minecraft.world.level.block.Blocks.STONE)) {
-                    level.setBlockAndUpdate(below, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                    level.setBlockAndUpdate(below,
+                            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
                 }
             }
         }
@@ -120,7 +122,7 @@ public class CreateAstronauts {
 
     @SubscribeEvent
     public void onLevelUnload(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ServerLevel level) {
+        if (event.getLevel() instanceof ServerLevel) {
             ThrusterForces.clear();
         }
     }
@@ -133,24 +135,38 @@ public class CreateAstronauts {
         }
     }
 
+    /** Void rescue only; altitude-based ascent is handled by SpaceAscension. */
     @SubscribeEvent
     public void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        boolean inSpace = player.level().dimension().equals(SpaceLevel.SPACE);
-        boolean inDeepSpace = player.level().dimension().equals(
+
+        ServerLevel level = player.serverLevel();
+        boolean inSpace = level.dimension().equals(SpaceLevel.SPACE);
+        boolean inDeepSpace = level.dimension().equals(
                 com.radin6262.create.astronauts.rocket.DeepSpace.DEEP_SPACE);
-        boolean onMoon = player.level().dimension().equals(SpaceLevel.MOON);
+        boolean onMoon = level.dimension().equals(SpaceLevel.MOON);
         if (!inSpace && !inDeepSpace && !onMoon) {
             return;
         }
+
         // There is no air in space. Only a space suit with oxygen lets you breathe.
         com.radin6262.create.astronauts.item.SpaceSuitItem.breathingTick(player);
-        if (player.getY() > 0) {
+
+        // Y=0 can be valid ground in the Moon dimension. Use the world's actual lower
+        // build boundary plus a safety margin instead of treating every Y <= 0 as void.
+        if (!SpaceAscension.isBelowVoidRescueThreshold(player)) {
             return;
         }
-        // Fallen into the void: take the player and the rig back to the takeoff spot.
+
+        LOGGER.warn(
+                "Player {} fell below the void-rescue threshold in {} (Y={}, minBuildHeight={}); returning to takeoff spot.",
+                player.getGameProfile().getName(),
+                level.dimension().location(),
+                player.getY(),
+                level.getMinBuildHeight()
+        );
         SpaceAscension.returnHome(player);
     }
 
